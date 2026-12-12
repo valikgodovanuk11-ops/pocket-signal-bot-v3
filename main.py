@@ -7,9 +7,7 @@ import httpx
 
 API_KEY = os.getenv("OTCHARTS_API_KEY", "").strip()
 BASE = "https://otcharts.com"
-app = FastAPI(title="Pocket Signal Bot V3")
-
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app = FastAPI(title="Pocket Signal Bot V3"
 
 @app.get("/", response_class=HTMLResponse)
 async def home():
