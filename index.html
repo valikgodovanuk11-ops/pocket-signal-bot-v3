@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pocket Signal Bot V3</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+body{margin:0;background:#0c1018;color:#f4f6fb;padding:16px}
+main{max-width:760px;margin:auto}
+h1{font-size:25px;margin:8px 0}
+.sub{color:#aab4c5;font-size:14px;line-height:1.5}
+.card{background:#151d2a;border:1px solid #29364a;border-radius:16px;padding:16px;margin:14px 0}
+label{display:block;color:#b9c5d8;font-size:13px;margin:12px 0 6px}
+select,button{width:100%;padding:13px;border-radius:11px;border:1px solid #3b4a62;background:#0e1622;color:#fff;font-size:16px}
+button{background:#2457a6;border:0;font-weight:700;margin-top:12px}
+button.secondary{background:#29364a}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pill{display:inline-block;background:#26364c;padding:5px 9px;border-radius:20px;font-size:12px;color:#c9d7eb}
+.signal{font-size:30px;font-weight:800;margin:10px 0}
+.muted{color:#9eacc0;font-size:13px}
+.green{color:#4fe0a1}.red{color:#ff7777}.yellow{color:#ffd36a}
+.big{font-size:23px;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:8px 4px;border-bottom:1px solid #29364a;text-align:left}
+.notice{font-size:12px;color:#b8c2d2;line-height:1.5}
+#log{max-height:220px;overflow:auto}
+</style></head>
+<body><main>
+<h1>🚀 Pocket Signal Bot V3</h1>
+<div class="sub">Потік котирувань Pocket Option OTC · аналіз кожні 10 секунд · ручна угода 5 секунд</div>
+<div class="card">
+ <div class="row"><div><span class="pill" id="connection">НЕ ПІДКЛЮЧЕНО</span></div><div style="text-align:right"><span class="pill">READ-ONLY</span></div></div>
+ <label>OTC-актив</label><select id="symbol"><option value="EURUSD_otc">EUR/USD OTC</option><option value="GBPUSD_otc">GBP/USD OTC</option><option value="USDJPY_otc">USD/JPY OTC</option><option value="BTCUSD_otc">BTC/USD OTC</option><option value="AUDUSD_otc">AUD/USD OTC</option></select>
+ <div class="row">
+  <div><label>Інтервал аналізу</label><div class="big">10 секунд</div></div>
+  <div><label>Тривалість угоди</label><div class="big">5 секунд</div></div>
+ </div>
+ <button id="start">ПІДКЛЮЧИТИ КОТИРУВАННЯ</button>
+ <button id="stop" class="secondary">ЗУПИНИТИ</button>
+</div>
+<div class="card">
+ <div class="muted">ОСТАННІЙ СИГНАЛ</div>
+ <div id="signal" class="signal yellow">ОЧІКУЮ ДАНІ…</div>
+ <div id="reason" class="sub">Потрібно накопичити достатньо реальних тикових цін.</div>
+ <div class="row" style="margin-top:14px">
+  <div><div class="muted">Остання ціна</div><div id="price" class="big">—</div></div>
+  <div><div class="muted">Оновлено</div><div id="updated" class="big">—</div></div>
+ </div>
+ <div class="muted" style="margin-top:10px">Сила умов сигналу: <b id="score">—</b> · це не ймовірність виграшу</div>
+</div>
+<div class="card">
+ <b>Журнал сигналів</b>
+ <div id="log" class="muted" style="margin-top:10px">Поки немає сигналів.</div>
+</div>
+<div class="card notice">
+ <b>Важливо.</b> Це експериментальний індикатор напрямку, а не гарантований прогноз. Він не відкриває угоди. OTC-котирування можуть відрізнятися від звичайного валютного ринку. Перевіряй тільки на демо. Для потоку потрібен активний тариф OTCharts із live streaming; без нього підключення не запрацює. API-ключ зберігається на сервері, не вводь його в цю сторінку. Не передавай пароль або SSID Pocket Option.
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let source=null, ticks=[], lastAnalysis=0, timer=null, logs=[];
+function setConn(t){$('connection').textContent=t}
+function addLog(s){logs.unshift(s);$('log').innerHTML=logs.slice(0,20).map(x=>`<div style="padding:6px 0;border-bottom:1px solid #29364a">${x}</div>`).join('')}
+function ema(values, period){let k=2/(period+1),v=values[0];for(let i=1;i<values.length;i++)v=values[i]*k+v*(1-k);return v}
+function analyze(){
+ const now=Date.now(), recent=ticks.filter(x=>now-x.t<=60000);
+ if(recent.length<15){$('signal').textContent='ОЧІКУЮ ДАНІ…';$('reason').textContent=`Накопичено ${recent.length}/15 тикових цін.`;return}
+ const p=recent.map(x=>x.p), last=p[p.length-1], e5=ema(p.slice(-30),5), e13=ema(p.slice(-45),13);
+ const short=p.slice(-10), long=p.slice(-30);
+ const momentum=(short[short.length-1]-short[0])/Math.max(Math.abs(short[0]),1e-9)*10000;
+ const drift=(long[long.length-1]-long[0])/Math.max(Math.abs(long[0]),1e-9)*10000;
+ const diffs=[];for(let i=1;i<p.length;i++)diffs.push(Math.abs(p[i]-p[i-1]));
+ const vol=diffs.slice(-20).reduce((a,b)=>a+b,0)/Math.max(1,Math.min(20,diffs.length));
+ const threshold=Math.max(vol*1.4,Math.abs(last)*0.0000005);
+ let up=0,down=0;
+ if(e5>e13)up++;else if(e5<e13)down++;
+ if(momentum>0.015)up++;else if(momentum< -0.015)down++;
+ if(drift>0.01)up++;else if(drift< -0.01)down++;
+ const aligned=Math.max(up,down), side=up>down?'HIGHER ↑':down>up?'LOWER ↓':'НЕ ВХОДИТИ';
+ let reason=`EMA5 ${e5>e13?'вище':'нижче'} EMA13; короткий імпульс ${momentum.toFixed(3)}; напрямків ${up}:${down}.`;
+ if(aligned<3 || Math.abs(momentum)<0.015 || vol>threshold*4) { $('signal').textContent='НЕ ВХОДИТИ'; $('signal').className='signal yellow'; $('score').textContent=`${aligned}/3`; }
+ else { $('signal').textContent=side; $('signal').className='signal '+(up>down?'green':'red'); $('score').textContent=`${aligned}/3`; }
+ $('reason').textContent=reason;
+ $('price').textContent=last;
+ $('updated').textContent=new Date().toLocaleTimeString('uk-UA');
+ addLog(`${new Date().toLocaleTimeString('uk-UA')} · ${$('signal').textContent} · ${last}`);
+}
+function stop(){if(source){source.close();source=null}if(timer){clearInterval(timer);timer=null}setConn('ЗУПИНЕНО')}
+$('start').onclick=()=>{
+ stop();ticks=[];logs=[];$('log').textContent='Підключення…';setConn('ПІДКЛЮЧЕННЯ…');
+ source=new EventSource('/api/stream?symbol='+encodeURIComponent($('symbol').value));
+ source.addEventListener('connected',()=>setConn('ПОТІК ПІДКЛЮЧЕНО'));
+ source.addEventListener('tick',e=>{
+  try{const d=JSON.parse(e.data);if(d.price!=null){ticks.push({p:Number(d.price),t:Date.now()});if(ticks.length>500)ticks.shift();$('price').textContent=d.price;$('updated').textContent=new Date().toLocaleTimeString('uk-UA');}}
+  catch(err){}
+ });
+ source.addEventListener('closed',()=>{setConn('АКТИВ ЗАКРИТИЙ');$('signal').textContent='НЕ ВХОДИТИ'});
+ source.addEventListener('dropped',()=>setConn('ПОТІК ПЕРЕЗАПУСКАЄТЬСЯ'));
+ source.addEventListener('error',e=>{setConn('ПОМИЛКА ПОТОКУ');$('reason').textContent='Перевір тариф, API-ключ або доступність джерела котирувань.'});
+ timer=setInterval(analyze,10000);
+};
+$('stop').onclick=stop;
+window.addEventListener('beforeunload',stop);
+fetch('/api/status').then(r=>r.json()).then(d=>{if(!d.configured){setConn('ПОТРІБЕН КЛЮЧ НА СЕРВЕРІ');$('reason').textContent='Адміністратор має додати OTCHARTS_API_KEY у налаштування середовища сервера.'}});
+</script></body></html>
